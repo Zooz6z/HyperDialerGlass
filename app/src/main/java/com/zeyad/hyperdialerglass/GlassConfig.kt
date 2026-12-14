@@ -19,10 +19,13 @@ object GlassPrefsKeys {
 
     const val KEY_FROST_LEVEL = "frost_level"
     const val KEY_FONT_STYLE = "font_style"
-    const val KEY_FONT_SCALE = "font_scale"
+    const val KEY_FONT_SCALE_FLOAT = "font_scale_float"
     const val KEY_HAPTICS = "haptics_enabled"
     const val KEY_SLIDE_ANSWER = "slide_to_answer"
     const val KEY_POSTER_BLUR = "poster_blur"
+    const val KEY_POSTER_SCALE = "poster_scale"
+    const val KEY_POSTER_OFFSET_X = "poster_offset_x"
+    const val KEY_POSTER_OFFSET_Y = "poster_offset_y"
     const val KEY_GLOBAL_POSTER = "poster_global_b64"
     const val KEY_CONTACT_LIST = "poster_contact_keys"
     const val PREFIX_CONTACT_POSTER = "poster_c_"
@@ -31,18 +34,14 @@ object GlassPrefsKeys {
 data class RuntimeGlassConfig(
     val frostLevel: Int = 1,
     val fontStyle: Int = 1,
-    val fontScaleIndex: Int = 1,
+    val fontScaleMultiplier: Float = 1.0f,
     val hapticsEnabled: Boolean = true,
     val slideToAnswer: Boolean = true,
-    val posterBlur: Boolean = false
+    val posterBlur: Boolean = false,
+    val posterScale: Float = 1.0f,
+    val posterOffsetX: Float = 0f,
+    val posterOffsetY: Float = 0f
 ) {
-    val fontScaleMultiplier: Float
-        get() = when (fontScaleIndex) {
-            0 -> 0.90f
-            2 -> 1.15f
-            else -> 1.0f
-        }
-
     fun resolveTypeface(): Typeface {
         return when (fontStyle) {
             1 -> Typeface.create("sans-serif-medium", Typeface.BOLD)
@@ -74,10 +73,13 @@ class GlassConfigProvider : ContentProvider() {
         val cursor = MatrixCursor(arrayOf("k", "v"))
         cursor.addRow(arrayOf(GlassPrefsKeys.KEY_FROST_LEVEL, prefs.getInt(GlassPrefsKeys.KEY_FROST_LEVEL, 1).toString()))
         cursor.addRow(arrayOf(GlassPrefsKeys.KEY_FONT_STYLE, prefs.getInt(GlassPrefsKeys.KEY_FONT_STYLE, 1).toString()))
-        cursor.addRow(arrayOf(GlassPrefsKeys.KEY_FONT_SCALE, prefs.getInt(GlassPrefsKeys.KEY_FONT_SCALE, 1).toString()))
+        cursor.addRow(arrayOf(GlassPrefsKeys.KEY_FONT_SCALE_FLOAT, prefs.getFloat(GlassPrefsKeys.KEY_FONT_SCALE_FLOAT, 1.0f).toString()))
         cursor.addRow(arrayOf(GlassPrefsKeys.KEY_HAPTICS, prefs.getBoolean(GlassPrefsKeys.KEY_HAPTICS, true).toString()))
         cursor.addRow(arrayOf(GlassPrefsKeys.KEY_SLIDE_ANSWER, prefs.getBoolean(GlassPrefsKeys.KEY_SLIDE_ANSWER, true).toString()))
         cursor.addRow(arrayOf(GlassPrefsKeys.KEY_POSTER_BLUR, prefs.getBoolean(GlassPrefsKeys.KEY_POSTER_BLUR, false).toString()))
+        cursor.addRow(arrayOf(GlassPrefsKeys.KEY_POSTER_SCALE, prefs.getFloat(GlassPrefsKeys.KEY_POSTER_SCALE, 1.0f).toString()))
+        cursor.addRow(arrayOf(GlassPrefsKeys.KEY_POSTER_OFFSET_X, prefs.getFloat(GlassPrefsKeys.KEY_POSTER_OFFSET_X, 0f).toString()))
+        cursor.addRow(arrayOf(GlassPrefsKeys.KEY_POSTER_OFFSET_Y, prefs.getFloat(GlassPrefsKeys.KEY_POSTER_OFFSET_Y, 0f).toString()))
 
         val caller = uri.getQueryParameter("caller")?.trim()?.lowercase().orEmpty()
         var b64: String? = null
@@ -127,10 +129,13 @@ object HookConfigReader {
                     RuntimeGlassConfig(
                         frostLevel = map[GlassPrefsKeys.KEY_FROST_LEVEL]?.toIntOrNull() ?: 1,
                         fontStyle = map[GlassPrefsKeys.KEY_FONT_STYLE]?.toIntOrNull() ?: 1,
-                        fontScaleIndex = map[GlassPrefsKeys.KEY_FONT_SCALE]?.toIntOrNull() ?: 1,
+                        fontScaleMultiplier = (map[GlassPrefsKeys.KEY_FONT_SCALE_FLOAT]?.toFloatOrNull() ?: 1.0f).coerceIn(0.70f, 1.90f),
                         hapticsEnabled = map[GlassPrefsKeys.KEY_HAPTICS]?.toBooleanStrictOrNull() ?: true,
                         slideToAnswer = map[GlassPrefsKeys.KEY_SLIDE_ANSWER]?.toBooleanStrictOrNull() ?: true,
-                        posterBlur = map[GlassPrefsKeys.KEY_POSTER_BLUR]?.toBooleanStrictOrNull() ?: false
+                        posterBlur = map[GlassPrefsKeys.KEY_POSTER_BLUR]?.toBooleanStrictOrNull() ?: false,
+                        posterScale = (map[GlassPrefsKeys.KEY_POSTER_SCALE]?.toFloatOrNull() ?: 1.0f).coerceIn(0.5f, 3.0f),
+                        posterOffsetX = (map[GlassPrefsKeys.KEY_POSTER_OFFSET_X]?.toFloatOrNull() ?: 0f).coerceIn(-1f, 1f),
+                        posterOffsetY = (map[GlassPrefsKeys.KEY_POSTER_OFFSET_Y]?.toFloatOrNull() ?: 0f).coerceIn(-1f, 1f)
                     )
                 } else null
             }.getOrNull()
@@ -142,10 +147,13 @@ object HookConfigReader {
             RuntimeGlassConfig(
                 frostLevel = xPrefs.getInt(GlassPrefsKeys.KEY_FROST_LEVEL, 1),
                 fontStyle = xPrefs.getInt(GlassPrefsKeys.KEY_FONT_STYLE, 1),
-                fontScaleIndex = xPrefs.getInt(GlassPrefsKeys.KEY_FONT_SCALE, 1),
+                fontScaleMultiplier = xPrefs.getFloat(GlassPrefsKeys.KEY_FONT_SCALE_FLOAT, 1.0f).coerceIn(0.70f, 1.90f),
                 hapticsEnabled = xPrefs.getBoolean(GlassPrefsKeys.KEY_HAPTICS, true),
                 slideToAnswer = xPrefs.getBoolean(GlassPrefsKeys.KEY_SLIDE_ANSWER, true),
-                posterBlur = xPrefs.getBoolean(GlassPrefsKeys.KEY_POSTER_BLUR, false)
+                posterBlur = xPrefs.getBoolean(GlassPrefsKeys.KEY_POSTER_BLUR, false),
+                posterScale = xPrefs.getFloat(GlassPrefsKeys.KEY_POSTER_SCALE, 1.0f).coerceIn(0.5f, 3.0f),
+                posterOffsetX = xPrefs.getFloat(GlassPrefsKeys.KEY_POSTER_OFFSET_X, 0f).coerceIn(-1f, 1f),
+                posterOffsetY = xPrefs.getFloat(GlassPrefsKeys.KEY_POSTER_OFFSET_Y, 0f).coerceIn(-1f, 1f)
             )
         }.getOrDefault(RuntimeGlassConfig())
     }

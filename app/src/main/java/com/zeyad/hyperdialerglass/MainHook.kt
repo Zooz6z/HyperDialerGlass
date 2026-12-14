@@ -4,10 +4,11 @@ import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Color
+import android.graphics.Matrix
 import android.graphics.RenderEffect
 import android.graphics.Shader
-import android.graphics.drawable.BitmapDrawable
 import android.graphics.drawable.Drawable
 import android.os.Build
 import android.telecom.TelecomManager
@@ -43,7 +44,7 @@ class MainHook : IXposedHookLoadPackage {
         private const val TAG_GLASS_ANIM = 0x5A474C41
         private const val TAG_SLIDER_VIEW = 0x5A474C52
         private const val TAG_POSTER_VIEW = 0x5A474C50
-        private const val TAG_FONT_APPLIED = 0x5A474C46
+        private const val TAG_BASE_TEXT_PX = 0x5A474C46
 
         private val DIALPAD_KEY_IDS = setOf(
             "one", "two", "three",
@@ -76,11 +77,11 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         when (lpparam.packageName) {
             PKG_CONTACTS -> {
-                XposedBridge.log("$TAG v3.1 loaded in $PKG_CONTACTS")
+                XposedBridge.log("$TAG v3.2 loaded in $PKG_CONTACTS")
                 hookContactsDialer()
             }
             PKG_INCALLUI -> {
-                XposedBridge.log("$TAG v3.1 loaded in $PKG_INCALLUI")
+                XposedBridge.log("$TAG v3.2 loaded in $PKG_INCALLUI")
                 hookInCallUi(lpparam.classLoader)
             }
             else -> return
@@ -97,6 +98,26 @@ class MainHook : IXposedHookLoadPackage {
                         runCatching {
                             val view = param.thisObject as? View ?: return
                             styleContactsView(view, HookConfigReader.read(view.context))
+                        }
+                    }
+                }
+            )
+        }
+
+        // Hook TextView.setText so RecyclerView contact/recent names ALWAYS get custom font & free scale!
+        runCatching {
+            XposedHelpers.findAndHookMethod(
+                TextView::class.java,
+                "setText",
+                CharSequence::class.java,
+                TextView.BufferType::class.java,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        runCatching {
+                            val tv = param.thisObject as? TextView ?: return
+                            if (shouldStyleNameTextView(tv)) {
+                                applyCustomFont(tv, HookConfigReader.read(tv.context))
+                            }
                         }
                     }
                 }
@@ -152,7 +173,7 @@ class MainHook : IXposedHookLoadPackage {
                             val decor = activity.window?.decorView ?: return
                             val cfg = HookConfigReader.read(activity)
                             decor.post { walkTree(decor) { styleContactsView(it, cfg) } }
-                            decor.postDelayed({ walkTree(decor) { styleContactsView(it, cfg) } }, 320L)
+                            decor.postDelayed({ walkTree(decor) { styleContactsView(it, cfg) } }, 350L)
                         }
                     }
                 }
@@ -224,10 +245,23 @@ class MainHook : IXposedHookLoadPackage {
                 attachSpringPress(view, 0.91f, cfg.hapticsEnabled) { drawable.pressProgress = it }
             }
 
-            view is TextView && (idName == "name" || idName == "cliv_name_textview" || idName == "title" || idName == "primary_text") -> {
+            view is TextView && shouldStyleNameTextView(view) -> {
                 applyCustomFont(view, cfg)
             }
         }
+    }
+
+    private fun shouldStyleNameTextView(tv: TextView): Boolean {
+        val cls = tv.javaClass.name
+        if (cls.contains("DigitsEditText") || cls.contains("EditText") || cls.contains("Button")) return false
+        val idn = resolveIdName(tv)?.lowercase().orEmpty()
+        if (idn.contains("digit") || idn.contains("sim") || idn.contains("time") || idn.contains("date")) return false
+        return idn.contains("name") ||
+            idn.contains("title") ||
+            idn.contains("primary") ||
+            idn.contains("number") ||
+            idn == "text1" ||
+            idn == "call_card_state_info"
     }
 
     private fun hookInCallUi(classLoader: ClassLoader) {
@@ -302,7 +336,7 @@ class MainHook : IXposedHookLoadPackage {
         val existing = targetContainer.findViewWithTag<ImageView>(TAG_POSTER_VIEW)
         val posterView = existing ?: ImageView(activity).apply {
             tag = TAG_POSTER_VIEW
-            scaleType = ImageView.ScaleType.CENTER_CROP
+            scaleType = ImageView.ScaleType.MATRIX
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
@@ -310,12 +344,33 @@ class MainHook : IXposedHookLoadPackage {
             targetContainer.addView(this, 0)
         }
 
-        posterView.setImageDrawable(BitmapDrawable(activity.resources, bitmap))
+        posterView.setImageBitmap(bitmap)
+        posterView.post { applyPosterMatrix(posterView, bitmap, cfg) }
+
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             posterView.setRenderEffect(
                 if (cfg.posterBlur) RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP) else null
             )
         }
+    }
+
+    private fun applyPosterMatrix(iv: ImageView, bmp: Bitmap, cfg: RuntimeGlassConfig) {
+        val vw = iv.width.toFloat()
+        val vh = iv.height.toFloat()
+        val bw = bmp.width.toFloat()
+        val bh = bmp.height.toFloat()
+        if (vw <= 0f || vh <= 0f || bw <= 0f || bh <= 0f) return
+
+        val baseScale = maxOf(vw / bw, vh / bh)
+        val finalScale = baseScale * cfg.posterScale
+        val dx = (vw - bw * finalScale) / 2f + (cfg.posterOffsetX * vw * 0.45f)
+        val dy = (vh - bh * finalScale) / 2f + (cfg.posterOffsetY * vh * 0.45f)
+
+        val matrix = Matrix().apply {
+            setScale(finalScale, finalScale)
+            postTranslate(dx, dy)
+        }
+        iv.imageMatrix = matrix
     }
 
     private fun findCallerNameText(root: View): String? {
@@ -337,14 +392,11 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun styleInCallView(view: View, cfg: RuntimeGlassConfig) {
         val idName = resolveIdName(view)
-
         when {
             cfg.slideToAnswer && (idName == "answer_layout" || idName == "answer_oper_layout") -> {
-                if (view is ViewGroup) {
-                    injectSlideToAnswerOverlay(view, cfg.hapticsEnabled)
-                }
+                if (view is ViewGroup) injectSlideToAnswerOverlay(view, cfg.hapticsEnabled)
             }
-            view is TextView && idName != null && (idName.contains("name") || idName == "call_card_state_info") -> {
+            view is TextView && shouldStyleNameTextView(view) -> {
                 applyCustomFont(view, cfg)
             }
         }
@@ -434,11 +486,18 @@ class MainHook : IXposedHookLoadPackage {
 
     private fun applyCustomFont(tv: TextView, cfg: RuntimeGlassConfig) {
         tv.typeface = cfg.resolveTypeface()
-        if (tv.getTag(TAG_FONT_APPLIED) != true) {
-            tv.setTag(TAG_FONT_APPLIED, true)
-            val basePx = tv.textSize
-            if (cfg.fontScaleMultiplier != 1.0f && basePx > 0f) {
-                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, basePx * cfg.fontScaleMultiplier)
+        val storedBase = tv.getTag(TAG_BASE_TEXT_PX) as? Float
+        val basePx = if (storedBase != null && storedBase > 0f) {
+            storedBase
+        } else {
+            val current = tv.textSize
+            if (current > 0f) tv.setTag(TAG_BASE_TEXT_PX, current)
+            current
+        }
+        if (basePx > 0f) {
+            val targetPx = basePx * cfg.fontScaleMultiplier
+            if (kotlin.math.abs(tv.textSize - targetPx) > 0.5f) {
+                tv.setTextSize(TypedValue.COMPLEX_UNIT_PX, targetPx)
             }
         }
     }
