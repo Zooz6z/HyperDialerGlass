@@ -27,25 +27,24 @@ object GlassTheme {
 }
 
 /**
- * Pure iOS 26/27 Circular Optical Liquid Glass Key (for 1..9, *, 0, # and In-Call Controls).
- * Refined v2.0: cleaner frosted glass core, softer top specular catch, crisp directional refraction rim.
+ * Full-size iPhone iOS 26/27 Circular Frosted Liquid Glass Button.
+ * Adapts automatically between Light Mode (crisp pearl frosted glass) and Dark Mode (smoky optical glass).
  */
 class LiquidGlassKeyDrawable(
     private val resources: Resources,
     private val forceCircle: Boolean = true,
-    private val forceDarkGlass: Boolean = false
+    private val forceDarkGlass: Boolean = false,
+    private val frostLevel: Int = 1
 ) : Drawable() {
 
     private val rect = RectF()
-    private val innerRect = RectF()
-
     private val shadowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val bodyPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val pressGlowPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val meniscusPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val rimPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         style = Paint.Style.STROKE
-        strokeWidth = GlassTheme.dp(resources, 1.15f)
+        strokeWidth = GlassTheme.dp(resources, 1.2f)
     }
 
     var pressProgress: Float = 0f
@@ -87,56 +86,66 @@ class LiquidGlassKeyDrawable(
         cachedH = h
 
         if (forceCircle) {
-            val diameter = min(w, h) * 0.90f
+            // Fill 94% of the row height (full iPhone 76-78dp circle proportion!)
+            val diameter = min(w * 0.90f, h * 0.94f)
             val cx = bounds.exactCenterX()
             val cy = bounds.exactCenterY()
             val r = diameter / 2f
             rect.set(cx - r, cy - r, cx + r, cy + r)
         } else {
-            val insetX = GlassTheme.dp(resources, 4f)
-            val insetY = GlassTheme.dp(resources, 4f)
+            val insetX = GlassTheme.dp(resources, 3.5f)
+            val insetY = GlassTheme.dp(resources, 3.5f)
             rect.set(bounds.left + insetX, bounds.top + insetY, bounds.right - insetX, bounds.bottom - insetY)
         }
 
-        val insetStroke = rimPaint.strokeWidth
-        innerRect.set(rect.left + insetStroke, rect.top + insetStroke, rect.right - insetStroke, rect.bottom - insetStroke)
+        val frostBoost = when (frostLevel) {
+            0 -> 0.78f
+            2 -> 1.25f
+            else -> 1.0f
+        }
 
-        shadowPaint.color = if (dark) Color.argb(56, 0, 0, 0) else Color.argb(18, 15, 23, 42)
+        shadowPaint.color = if (dark) Color.argb(54, 0, 0, 0) else Color.argb(22, 15, 23, 42)
 
         bodyPaint.shader = if (isToggledActive) {
             LinearGradient(
                 rect.left, rect.top, rect.left, rect.bottom,
-                intArrayOf(Color.argb(230, 255, 255, 255), Color.argb(208, 235, 240, 248)),
+                intArrayOf(Color.argb(238, 255, 255, 255), Color.argb(215, 238, 242, 248)),
                 floatArrayOf(0f, 1f),
                 Shader.TileMode.CLAMP
             )
-        } else {
+        } else if (dark) {
+            val aTop = (56 * frostBoost).toInt().coerceIn(24, 96)
+            val aMid = (38 * frostBoost).toInt().coerceIn(18, 76)
+            val aBot = (28 * frostBoost).toInt().coerceIn(14, 62)
             LinearGradient(
                 rect.left, rect.top, rect.left, rect.bottom,
-                if (dark) {
-                    intArrayOf(
-                        Color.argb(54, 255, 255, 255), // Clean frosted upper light
-                        Color.argb(34, 232, 238, 250), // Pure translucent glass body
-                        Color.argb(26, 208, 218, 238)  // Subtle lower depth
-                    )
-                } else {
-                    intArrayOf(
-                        Color.argb(228, 255, 255, 255),
-                        Color.argb(192, 245, 248, 253),
-                        Color.argb(168, 232, 238, 248)
-                    )
-                },
+                intArrayOf(
+                    Color.argb(aTop, 255, 255, 255),
+                    Color.argb(aMid, 228, 236, 248),
+                    Color.argb(aBot, 205, 218, 238)
+                ),
+                floatArrayOf(0f, 0.52f, 1f),
+                Shader.TileMode.CLAMP
+            )
+        } else {
+            // Crisp Light Mode iOS 26/27 Frosted Pearl Glass
+            LinearGradient(
+                rect.left, rect.top, rect.left, rect.bottom,
+                intArrayOf(
+                    Color.argb(235, 255, 255, 255),
+                    Color.argb(208, 244, 246, 251),
+                    Color.argb(190, 232, 236, 245)
+                ),
                 floatArrayOf(0f, 0.52f, 1f),
                 Shader.TileMode.CLAMP
             )
         }
 
-        // Softer, refined iOS 26/27 specular meniscus (less metallic than v1.1)
         meniscusPaint.shader = RadialGradient(
             rect.centerX(),
             rect.top + rect.height() * 0.14f,
-            rect.width() * 0.50f,
-            if (dark) Color.argb(38, 255, 255, 255) else Color.argb(95, 255, 255, 255),
+            rect.width() * 0.48f,
+            if (dark) Color.argb(34, 255, 255, 255) else Color.argb(110, 255, 255, 255),
             Color.TRANSPARENT,
             Shader.TileMode.CLAMP
         )
@@ -145,17 +154,17 @@ class LiquidGlassKeyDrawable(
             rect.left, rect.top, rect.right, rect.bottom,
             if (dark) {
                 intArrayOf(
-                    Color.argb(175, 255, 255, 255), // Crisp top-left refraction rim
-                    Color.argb(36, 255, 255, 255),  // Clear center edge
-                    Color.argb(24, 255, 255, 255),  // Soft valley
-                    Color.argb(110, 215, 232, 255)  // Bottom-right bounce light
+                    Color.argb(170, 255, 255, 255),
+                    Color.argb(34, 255, 255, 255),
+                    Color.argb(24, 255, 255, 255),
+                    Color.argb(105, 212, 230, 255)
                 )
             } else {
                 intArrayOf(
-                    Color.argb(245, 255, 255, 255),
-                    Color.argb(105, 255, 255, 255),
-                    Color.argb(80, 195, 210, 235),
-                    Color.argb(180, 255, 255, 255)
+                    Color.argb(255, 255, 255, 255),
+                    Color.argb(115, 203, 213, 225),
+                    Color.argb(95, 185, 198, 218),
+                    Color.argb(225, 255, 255, 255)
                 )
             },
             floatArrayOf(0f, 0.34f, 0.66f, 1f),
@@ -168,10 +177,8 @@ class LiquidGlassKeyDrawable(
         rebuildShaders(bounds, force = false)
 
         val radius = rect.height() / 2f
-        val shadowOffset = GlassTheme.dp(resources, 2.0f)
-
         canvas.save()
-        canvas.translate(0f, shadowOffset)
+        canvas.translate(0f, GlassTheme.dp(resources, 2.0f))
         canvas.drawRoundRect(rect, radius, radius, shadowPaint)
         canvas.restore()
 
@@ -180,8 +187,8 @@ class LiquidGlassKeyDrawable(
 
         if (pressProgress > 0.005f) {
             val dark = cachedDarkMode ?: true
-            val alpha = ((if (dark) 105 else 115) * pressProgress).toInt().coerceIn(0, 255)
-            pressGlowPaint.color = if (dark) Color.argb(alpha, 255, 255, 255) else Color.argb(alpha, 195, 218, 255)
+            val alpha = ((if (dark) 110 else 95) * pressProgress).toInt().coerceIn(0, 255)
+            pressGlowPaint.color = if (dark) Color.argb(alpha, 255, 255, 255) else Color.argb(alpha, 180, 205, 245)
             canvas.drawRoundRect(rect, radius, radius, pressGlowPaint)
         }
 
@@ -204,11 +211,11 @@ class LiquidGlassKeyDrawable(
 }
 
 /**
- * Refined Frosted Smoked Liquid Glass Sheet for dialer_background_view.
- * Calibrated alpha so background Recents subtly glow without sharp text distracting behind digits.
+ * Frosted Liquid Glass Sheet for dialer_background_view (Light & Dark calibrated).
  */
 class LiquidGlassPanelDrawable(
-    private val resources: Resources
+    private val resources: Resources,
+    private val frostLevel: Int = 1
 ) : Drawable() {
 
     private val rect = RectF()
@@ -217,7 +224,7 @@ class LiquidGlassPanelDrawable(
         style = Paint.Style.STROKE
         strokeWidth = GlassTheme.dp(resources, 1.25f)
     }
-    private val cornerRadius = GlassTheme.dp(resources, 32f)
+    private val cornerRadius = GlassTheme.dp(resources, 34f)
 
     private var cachedDarkMode: Boolean? = null
     private var cachedW = -1
@@ -242,17 +249,23 @@ class LiquidGlassPanelDrawable(
         val inset = GlassTheme.dp(resources, 1.5f)
         rect.set(bounds.left + inset, bounds.top + inset, bounds.right - inset, bounds.bottom - inset)
 
+        val alphaAdd = when (frostLevel) {
+            0 -> -18
+            2 -> 18
+            else -> 0
+        }
+
         bodyPaint.shader = LinearGradient(
             rect.left, rect.top, rect.left, rect.bottom,
             if (dark) {
                 intArrayOf(
-                    Color.argb(216, 22, 24, 30),
-                    Color.argb(232, 14, 16, 22)
+                    Color.argb((222 + alphaAdd).coerceIn(170, 245), 20, 22, 28),
+                    Color.argb((236 + alphaAdd).coerceIn(185, 250), 12, 14, 20)
                 )
             } else {
                 intArrayOf(
-                    Color.argb(226, 245, 248, 253),
-                    Color.argb(238, 234, 239, 248)
+                    Color.argb((234 + alphaAdd).coerceIn(195, 250), 248, 250, 254),
+                    Color.argb((244 + alphaAdd).coerceIn(210, 252), 238, 242, 249)
                 )
             },
             floatArrayOf(0f, 1f),
@@ -262,17 +275,9 @@ class LiquidGlassPanelDrawable(
         rimPaint.shader = LinearGradient(
             rect.left, rect.top, rect.right, rect.bottom,
             if (dark) {
-                intArrayOf(
-                    Color.argb(145, 255, 255, 255),
-                    Color.argb(30, 255, 255, 255),
-                    Color.argb(72, 205, 225, 255)
-                )
+                intArrayOf(Color.argb(145, 255, 255, 255), Color.argb(30, 255, 255, 255), Color.argb(72, 205, 225, 255))
             } else {
-                intArrayOf(
-                    Color.argb(235, 255, 255, 255),
-                    Color.argb(95, 255, 255, 255),
-                    Color.argb(155, 210, 222, 245)
-                )
+                intArrayOf(Color.argb(255, 255, 255, 255), Color.argb(110, 203, 213, 225), Color.argb(180, 255, 255, 255))
             },
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
@@ -301,7 +306,7 @@ class LiquidGlassPanelDrawable(
 }
 
 /**
- * Luminous Emerald (Call/Accept) or Crimson (End/Decline) Liquid Glass pill/circle.
+ * Emerald (Call/Accept) or Crimson (End/Decline) Liquid Glass pill/circle.
  */
 class LiquidGlassAccentDrawable(
     private val resources: Resources,
@@ -353,17 +358,9 @@ class LiquidGlassAccentDrawable(
         bodyPaint.shader = LinearGradient(
             rect.left, rect.top, rect.left, rect.bottom,
             if (isRed) {
-                intArrayOf(
-                    Color.argb(232, 255, 76, 66),
-                    Color.argb(222, 238, 48, 40),
-                    Color.argb(232, 198, 30, 24)
-                )
+                intArrayOf(Color.argb(236, 255, 76, 66), Color.argb(226, 238, 48, 40), Color.argb(236, 198, 30, 24))
             } else {
-                intArrayOf(
-                    Color.argb(222, 56, 224, 100),
-                    Color.argb(210, 34, 192, 76),
-                    Color.argb(222, 22, 160, 58)
-                )
+                intArrayOf(Color.argb(228, 56, 224, 100), Color.argb(216, 34, 192, 76), Color.argb(228, 22, 160, 58))
             },
             floatArrayOf(0f, 0.55f, 1f),
             Shader.TileMode.CLAMP

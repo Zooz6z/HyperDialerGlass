@@ -13,17 +13,13 @@ import android.graphics.Shader
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
 import android.view.View
-import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
 
-/**
- * Pure iOS 26/27 Liquid Glass "Slide to Answer" control + Decline pill
- * injected directly into HyperOS 4 com.android.incallui Incoming Call screen.
- */
 @SuppressLint("ViewConstructor")
 class LiquidGlassSlideToAnswerView(
     context: Context,
+    private val hapticsEnabled: Boolean,
     private val onSlideAnswer: () -> Unit,
     private val onDeclineClick: () -> Unit
 ) : View(context) {
@@ -56,7 +52,6 @@ class LiquidGlassSlideToAnswerView(
         color = Color.WHITE
         textSize = dp(17.5f)
         textAlign = Paint.Align.CENTER
-        isFakeBoldText = false
     }
     private val declineFillPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply { style = Paint.Style.FILL }
     private val declineTextPaint = Paint(Paint.ANTI_ALIAS_FLAG).apply {
@@ -70,10 +65,11 @@ class LiquidGlassSlideToAnswerView(
     private var isDragging = false
     private var downX = 0f
     private var answeredTriggered = false
+    private var lastTickStep = 0
     private var shimmerPhase = 0f
 
     private val shimmerAnim = ValueAnimator.ofFloat(-0.3f, 1.3f).apply {
-        duration = 2100L
+        duration = 2000L
         repeatCount = ValueAnimator.INFINITE
         interpolator = LinearInterpolator()
         addUpdateListener {
@@ -108,19 +104,19 @@ class LiquidGlassSlideToAnswerView(
 
         trackFillPaint.shader = LinearGradient(
             trackRect.left, trackRect.top, trackRect.left, trackRect.bottom,
-            intArrayOf(Color.argb(82, 255, 255, 255), Color.argb(46, 215, 228, 250)),
+            intArrayOf(Color.argb(88, 255, 255, 255), Color.argb(48, 215, 228, 250)),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
         trackRimPaint.shader = LinearGradient(
             trackRect.left, trackRect.top, trackRect.right, trackRect.bottom,
-            intArrayOf(Color.argb(190, 255, 255, 255), Color.argb(45, 255, 255, 255), Color.argb(135, 200, 225, 255)),
+            intArrayOf(Color.argb(195, 255, 255, 255), Color.argb(45, 255, 255, 255), Color.argb(140, 200, 225, 255)),
             floatArrayOf(0f, 0.45f, 1f),
             Shader.TileMode.CLAMP
         )
         declineFillPaint.shader = LinearGradient(
             declineRect.left, declineRect.top, declineRect.left, declineRect.bottom,
-            intArrayOf(Color.argb(226, 255, 72, 62), Color.argb(220, 210, 32, 26)),
+            intArrayOf(Color.argb(230, 255, 72, 62), Color.argb(222, 210, 32, 26)),
             floatArrayOf(0f, 1f),
             Shader.TileMode.CLAMP
         )
@@ -131,12 +127,9 @@ class LiquidGlassSlideToAnswerView(
         if (trackRect.isEmpty) return
 
         val trackRadius = trackRect.height() / 2f
-
-        // 1. Liquid Glass Slide Track
         canvas.drawRoundRect(trackRect, trackRadius, trackRadius, trackFillPaint)
         canvas.drawRoundRect(trackRect, trackRadius, trackRadius, trackRimPaint)
 
-        // 2. Shimmering "slide to answer" label
         val textAlpha = ((1f - dragFraction * 1.4f).coerceIn(0f, 1f) * 235).toInt()
         if (textAlpha > 5) {
             val sx = trackRect.left + trackRect.width() * shimmerPhase
@@ -154,7 +147,6 @@ class LiquidGlassSlideToAnswerView(
             canvas.drawText("slide to answer", trackRect.centerX() + dp(18f), textY, labelPaint)
         }
 
-        // 3. Draggable Emerald Liquid Glass Thumb
         val pad = dp(5f)
         val thumbDiameter = trackRect.height() - pad * 2f
         val maxTravel = (trackRect.width() - pad * 2f - thumbDiameter).coerceAtLeast(1f)
@@ -176,7 +168,6 @@ class LiquidGlassSlideToAnswerView(
         canvas.drawOval(thumbRect, thumbFillPaint)
         canvas.drawOval(thumbRect, thumbRimPaint)
 
-        // Crisp chevron-right arrow inside the emerald thumb
         val cx = thumbRect.centerX()
         val cy = thumbRect.centerY()
         val arrowPath = Path().apply {
@@ -186,7 +177,6 @@ class LiquidGlassSlideToAnswerView(
         }
         canvas.drawPath(arrowPath, iconPaint)
 
-        // 4. Crimson Liquid Glass Decline pill
         val decRadius = declineRect.height() / 2f
         canvas.drawRoundRect(declineRect, decRadius, decRadius, declineFillPaint)
         canvas.drawRoundRect(declineRect, decRadius, decRadius, trackRimPaint)
@@ -203,13 +193,15 @@ class LiquidGlassSlideToAnswerView(
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 if (declineRect.contains(event.x, event.y)) {
-                    performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
+                    if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.VIRTUAL_KEY)
                     onDeclineClick()
                     return true
                 }
                 if (trackRect.contains(event.x, event.y)) {
                     isDragging = true
                     downX = event.x
+                    lastTickStep = 0
+                    if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
                     parent?.requestDisallowInterceptTouchEvent(true)
                     return true
                 }
@@ -218,6 +210,11 @@ class LiquidGlassSlideToAnswerView(
                 if (isDragging) {
                     val dx = (event.x - downX).coerceAtLeast(0f)
                     dragFraction = (dx / maxTravel).coerceIn(0f, 1f)
+                    val step = (dragFraction * 4).toInt()
+                    if (step > lastTickStep) {
+                        lastTickStep = step
+                        if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.CLOCK_TICK)
+                    }
                     invalidate()
                     return true
                 }
@@ -228,14 +225,14 @@ class LiquidGlassSlideToAnswerView(
                     parent?.requestDisallowInterceptTouchEvent(false)
                     if (dragFraction >= 0.72f && !answeredTriggered) {
                         answeredTriggered = true
-                        performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
+                        if (hapticsEnabled) performHapticFeedback(HapticFeedbackConstants.LONG_PRESS)
                         dragFraction = 1f
                         invalidate()
                         onSlideAnswer()
                     } else {
                         ValueAnimator.ofFloat(dragFraction, 0f).apply {
                             duration = 280L
-                            interpolator = OvershootInterpolator(1.2f)
+                            interpolator = OvershootInterpolator(1.25f)
                             addUpdateListener {
                                 dragFraction = it.animatedValue as Float
                                 invalidate()
@@ -248,11 +245,5 @@ class LiquidGlassSlideToAnswerView(
             }
         }
         return super.onTouchEvent(event)
-    }
-
-    fun resetSlider() {
-        answeredTriggered = false
-        dragFraction = 0f
-        invalidate()
     }
 }

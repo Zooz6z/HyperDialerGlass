@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">HyperDialer Liquid Glass</string>
-    <string name="xposed_description">iOS 26/27 Liquid Glass Dialpad + Slide to Answer + Liquid Glass Call Screen for HyperOS 4 (v2.0). Scoped strictly to com.android.contacts and com.android.incallui.</string>
+    <string name="xposed_description">iPhone-sized Liquid Glass Dialpad, Custom Call Posters (Global &amp; Per-Contact), Font Control, Slide to Answer &amp; Light/Dark Glass for HyperOS 4 (v3.0).</string>
 </resources>
