@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.zeyad.hyperdialerglass"
-    compileSdk = 36
+    compileSdk = 37
 
     defaultConfig {
         applicationId = "com.zeyad.hyperdialerglass"
