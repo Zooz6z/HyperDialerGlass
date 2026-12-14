@@ -6,7 +6,7 @@ plugins {
 
 android {
     namespace = "com.zeyad.hyperdialerglass"
-    compileSdk = 37
+    compileSdk = 35
 
     defaultConfig {
         applicationId = "com.zeyad.hyperdialerglass"
@@ -66,6 +66,5 @@ dependencies {
     implementation("androidx.compose.material:material-icons-extended")
 
     // Mandatory Liquid Glass Stack for Settings UI
-    implementation("io.github.kyant0:backdrop:2.0.0")
     implementation("dev.chrisbanes.haze:haze:1.6.10")
 }
