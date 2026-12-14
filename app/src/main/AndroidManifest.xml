@@ -6,24 +6,12 @@
         android:label="@string/app_name"
         android:theme="@android:style/Theme.Material.NoActionBar">
 
-        <!-- LSPosed / Vector Metadata (Bootloop-Safe: ONLY Contacts & InCallUI) -->
-        <meta-data
-            android:name="xposedmodule"
-            android:value="true" />
-        <meta-data
-            android:name="xposeddescription"
-            android:value="@string/xposed_description" />
-        <meta-data
-            android:name="xposedminversion"
-            android:value="93" />
-        <meta-data
-            android:name="xposedsharedprefs"
-            android:value="true" />
-        <meta-data
-            android:name="xposedscope"
-            android:resource="@array/xposed_scope" />
+        <meta-data android:name="xposedmodule" android:value="true" />
+        <meta-data android:name="xposeddescription" android:value="@string/xposed_description" />
+        <meta-data android:name="xposedminversion" android:value="93" />
+        <meta-data android:name="xposedsharedprefs" android:value="true" />
+        <meta-data android:name="xposedscope" android:resource="@array/xposed_scope" />
 
-        <!-- Settings Activity accessible directly from Vector's Module Settings gear icon -->
         <activity
             android:name=".SettingsActivity"
             android:exported="true"
@@ -33,6 +21,11 @@
                 <category android:name="de.robv.android.xposed.category.MODULE_SETTINGS" />
             </intent-filter>
         </activity>
+
+        <provider
+            android:name=".GlassConfigProvider"
+            android:authorities="com.zeyad.hyperdialerglass.provider"
+            android:exported="true" />
     </application>
 
 </manifest>

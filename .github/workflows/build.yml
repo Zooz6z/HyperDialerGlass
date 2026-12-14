@@ -1,4 +1,4 @@
-name: Build HyperDialer Liquid Glass v3.0 APK
+name: Build HyperDialer Liquid Glass v3.1 APK
 
 on:
   push:
@@ -26,8 +26,8 @@ jobs:
       - name: Build Release APK
         run: gradle assembleRelease --no-daemon --continue
 
-      - name: Upload HyperDialerGlass v3.0 APK
+      - name: Upload HyperDialerGlass v3.1 APK
         uses: actions/upload-artifact@v4
         with:
-          name: HyperDialerGlass-APK-v3.0
+          name: HyperDialerGlass-APK-v3.1
           path: app/build/outputs/apk/release/*.apk

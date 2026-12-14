@@ -127,7 +127,7 @@ private fun SettingsScreen(
     var fontScale by remember { mutableIntStateOf(prefs.getInt(GlassPrefsKeys.KEY_FONT_SCALE, 1)) }
     var haptics by remember { mutableStateOf(prefs.getBoolean(GlassPrefsKeys.KEY_HAPTICS, true)) }
     var slideAnswer by remember { mutableStateOf(prefs.getBoolean(GlassPrefsKeys.KEY_SLIDE_ANSWER, true)) }
-    var posterBlur by remember { mutableStateOf(prefs.getBoolean(GlassPrefsKeys.KEY_POSTER_BLUR, true)) }
+    var posterBlur by remember { mutableStateOf(prefs.getBoolean(GlassPrefsKeys.KEY_POSTER_BLUR, false)) }
     var hasGlobalPoster by remember { mutableStateOf(!prefs.getString(GlassPrefsKeys.KEY_GLOBAL_POSTER, null).isNullOrBlank()) }
 
     var contactKeyInput by remember { mutableStateOf("") }
@@ -191,7 +191,27 @@ private fun SettingsScreen(
         ) {
             item {
                 Text("HyperDialer Liquid Glass", color = fg, fontSize = 24.sp, fontWeight = FontWeight.Bold)
-                Text("v3.0 — Customize Posters, Fonts, Glass & Haptics", color = sub, fontSize = 13.sp)
+                Text("v3.1 — Posters, Fonts, Glass, Blur & One-Tap Apply", color = sub, fontSize = 13.sp)
+            }
+
+            item {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(18.dp))
+                        .background(Color(0xFF007AFF))
+                        .clickable {
+                            val ok = runCatching {
+                                val p = Runtime.getRuntime().exec(arrayOf("su", "-c", "am force-stop com.android.contacts; am force-stop com.android.incallui"))
+                                p.waitFor() == 0
+                            }.getOrDefault(false)
+                            Toast.makeText(context, if (ok) "Applied! Dialer restarted." else "Grant Root to auto-restart.", Toast.LENGTH_SHORT).show()
+                        }
+                        .padding(vertical = 13.dp),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Text("Apply & Force Stop Dialer Now", color = Color.White, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                }
             }
 
             item {
@@ -211,7 +231,7 @@ private fun SettingsScreen(
                         haptics = it
                         prefs.edit().putBoolean(GlassPrefsKeys.KEY_HAPTICS, it).apply()
                     }
-                    ToggleRow("Poster Frosted Blur", posterBlur, fg) {
+                    ToggleRow("Poster Background Blur", posterBlur, fg) {
                         posterBlur = it
                         prefs.edit().putBoolean(GlassPrefsKeys.KEY_POSTER_BLUR, it).apply()
                     }

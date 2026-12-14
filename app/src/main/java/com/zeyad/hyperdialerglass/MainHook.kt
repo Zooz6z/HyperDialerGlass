@@ -29,16 +29,6 @@ import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
 import java.lang.ref.WeakReference
 
-/**
- * HyperDialer Liquid Glass v3.0 — Bootloop-Safe LSPosed Module for HyperOS 4.
- *
- * Fixes from v2.0 screenshots:
- * 1. Full iPhone-sized 76dp circular keypad keys (no more small buttons!).
- * 2. Removed ghost circle on avatar_layer in InCallUI.
- * 3. Styled ONLY the inner icon circle inside CallButton (zero double-ring ghosting!).
- * 4. Applies user's Custom Call Poster (Per-Contact or Global) + Blur + Font Style/Size from SettingsActivity.
- * 5. Full Light Mode & Dark Mode Liquid Glass calibration + tactile haptics.
- */
 class MainHook : IXposedHookLoadPackage {
 
     companion object {
@@ -47,8 +37,6 @@ class MainHook : IXposedHookLoadPackage {
         private const val PKG_INCALLUI = "com.android.incallui"
 
         private const val CLASS_DIALPAD_BUTTON = "com.android.contacts.dialpad.DialpadImageButton"
-        private const val CLASS_INCALL_BUTTON = "com.android.incallui.callbutton.CallButton"
-        private const val CLASS_ABSTRACT_INCALL_BUTTON = "com.android.incallui.view.AbstractInCallButton"
         private const val CLASS_ANSWER_PRESENTER = "com.android.incallui.AnswerPresenter"
 
         private const val TAG_GLASS_APPLIED = 0x5A474C53
@@ -75,12 +63,6 @@ class MainHook : IXposedHookLoadPackage {
             "close_dialpad"
         )
 
-        private val INCALL_END_IDS = setOf(
-            "call_hangup",
-            "call_oval_hyper_end_call_view",
-            "call_oval_hyper_reject_call_view"
-        )
-
         private val INCALL_ANSWER_CONTAINERS = setOf(
             "answer_layout",
             "answer_panel",
@@ -94,20 +76,17 @@ class MainHook : IXposedHookLoadPackage {
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
         when (lpparam.packageName) {
             PKG_CONTACTS -> {
-                XposedBridge.log("$TAG v3.0 loaded in $PKG_CONTACTS")
+                XposedBridge.log("$TAG v3.1 loaded in $PKG_CONTACTS")
                 hookContactsDialer()
             }
             PKG_INCALLUI -> {
-                XposedBridge.log("$TAG v3.0 loaded in $PKG_INCALLUI")
+                XposedBridge.log("$TAG v3.1 loaded in $PKG_INCALLUI")
                 hookInCallUi(lpparam.classLoader)
             }
             else -> return
         }
     }
 
-    // =========================================================================
-    // PART 1: com.android.contacts (Full iPhone-size Liquid Glass Keypad + iOS Fonts)
-    // =========================================================================
     private fun hookContactsDialer() {
         runCatching {
             XposedHelpers.findAndHookMethod(
@@ -117,7 +96,7 @@ class MainHook : IXposedHookLoadPackage {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         runCatching {
                             val view = param.thisObject as? View ?: return
-                            styleContactsView(view, HookConfigReader.read())
+                            styleContactsView(view, HookConfigReader.read(view.context))
                         }
                     }
                 }
@@ -135,7 +114,7 @@ class MainHook : IXposedHookLoadPackage {
                         val incoming = param.args[0]
                         val cls = view.javaClass.name
                         val idName = resolveIdName(view)
-                        val cfg = HookConfigReader.read()
+                        val cfg = HookConfigReader.read(view.context)
 
                         when {
                             cls == CLASS_DIALPAD_BUTTON || idName in DIALPAD_KEY_IDS -> {
@@ -169,8 +148,9 @@ class MainHook : IXposedHookLoadPackage {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         runCatching {
-                            val decor = (param.thisObject as? Activity)?.window?.decorView ?: return
-                            val cfg = HookConfigReader.read()
+                            val activity = param.thisObject as? Activity ?: return
+                            val decor = activity.window?.decorView ?: return
+                            val cfg = HookConfigReader.read(activity)
                             decor.post { walkTree(decor) { styleContactsView(it, cfg) } }
                             decor.postDelayed({ walkTree(decor) { styleContactsView(it, cfg) } }, 320L)
                         }
@@ -185,7 +165,6 @@ class MainHook : IXposedHookLoadPackage {
         val idName = resolveIdName(view)
 
         when {
-            // Full iPhone-sized circular keypad button (bump height to 76dp!)
             cls == CLASS_DIALPAD_BUTTON || idName in DIALPAD_KEY_IDS -> {
                 val targetHeightPx = GlassTheme.dp(view.resources, 76f).toInt()
                 val lp = view.layoutParams
@@ -245,16 +224,12 @@ class MainHook : IXposedHookLoadPackage {
                 attachSpringPress(view, 0.91f, cfg.hapticsEnabled) { drawable.pressProgress = it }
             }
 
-            // Apply custom iOS-style font & scale to Contacts / Recents names
             view is TextView && (idName == "name" || idName == "cliv_name_textview" || idName == "title" || idName == "primary_text") -> {
                 applyCustomFont(view, cfg)
             }
         }
     }
 
-    // =========================================================================
-    // PART 2: com.android.incallui (Clean Single-Ring Glass Buttons + Posters + Slide to Answer)
-    // =========================================================================
     private fun hookInCallUi(classLoader: ClassLoader) {
         runCatching {
             val presenterClass = XposedHelpers.findClass(CLASS_ANSWER_PRESENTER, classLoader)
@@ -276,7 +251,7 @@ class MainHook : IXposedHookLoadPackage {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         runCatching {
                             val view = param.thisObject as? View ?: return
-                            styleInCallView(view, HookConfigReader.read())
+                            styleInCallView(view, HookConfigReader.read(view.context))
                         }
                     }
                 }
@@ -292,15 +267,15 @@ class MainHook : IXposedHookLoadPackage {
                         runCatching {
                             val activity = param.thisObject as? Activity ?: return
                             val decor = activity.window?.decorView as? ViewGroup ?: return
-                            val cfg = HookConfigReader.read()
+                            val cfg = HookConfigReader.read(activity)
                             decor.post {
-                                applyCallPosterBackground(decor, cfg)
+                                applyCallPosterBackground(activity, decor, cfg)
                                 walkTree(decor) { styleInCallView(it, cfg) }
                             }
                             decor.postDelayed({
-                                applyCallPosterBackground(decor, cfg)
+                                applyCallPosterBackground(activity, decor, cfg)
                                 walkTree(decor) { styleInCallView(it, cfg) }
-                            }, 450L)
+                            }, 500L)
                         }
                     }
                 }
@@ -308,23 +283,34 @@ class MainHook : IXposedHookLoadPackage {
         }
     }
 
-    private fun applyCallPosterBackground(decor: ViewGroup, cfg: RuntimeGlassConfig) {
-        // Detect caller name/number on screen so Per-Contact Poster matches automatically!
+    private fun applyCallPosterBackground(activity: Activity, decor: ViewGroup, cfg: RuntimeGlassConfig) {
         val callerText = findCallerNameText(decor)
-        val bitmap = HookConfigReader.loadPosterBitmap(callerText) ?: return
+        val bitmap = HookConfigReader.loadPosterBitmap(activity, callerText) ?: return
 
-        val existing = decor.findViewWithTag<ImageView>(TAG_POSTER_VIEW)
-        val posterView = existing ?: ImageView(decor.context).apply {
+        val contentRoot = activity.findViewById<ViewGroup>(android.R.id.content) ?: decor
+        val targetContainer = (contentRoot.getChildAt(0) as? ViewGroup) ?: contentRoot
+
+        val bgIds = setOf("background", "inCallBackground", "call_card", "call_card_mask_incoming", "incall_background")
+        walkTree(targetContainer) { v ->
+            val idn = resolveIdName(v)
+            if (idn in bgIds && v.tag != TAG_POSTER_VIEW) {
+                v.setBackgroundColor(Color.TRANSPARENT)
+                if (v is ImageView) v.setImageDrawable(null)
+            }
+        }
+
+        val existing = targetContainer.findViewWithTag<ImageView>(TAG_POSTER_VIEW)
+        val posterView = existing ?: ImageView(activity).apply {
             tag = TAG_POSTER_VIEW
             scaleType = ImageView.ScaleType.CENTER_CROP
             layoutParams = ViewGroup.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT,
                 ViewGroup.LayoutParams.MATCH_PARENT
             )
-            decor.addView(this, 0)
+            targetContainer.addView(this, 0)
         }
 
-        posterView.setImageDrawable(BitmapDrawable(decor.resources, bitmap))
+        posterView.setImageDrawable(BitmapDrawable(activity.resources, bitmap))
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             posterView.setRenderEffect(
                 if (cfg.posterBlur) RenderEffect.createBlurEffect(28f, 28f, Shader.TileMode.CLAMP) else null
@@ -350,86 +336,18 @@ class MainHook : IXposedHookLoadPackage {
     }
 
     private fun styleInCallView(view: View, cfg: RuntimeGlassConfig) {
-        val cls = view.javaClass.name
-        val superCls = view.javaClass.superclass?.name.orEmpty()
         val idName = resolveIdName(view)
 
         when {
-            // 1. Incoming Call Slide to Answer (controlled by Settings toggle)
             cfg.slideToAnswer && (idName == "answer_layout" || idName == "answer_oper_layout") -> {
                 if (view is ViewGroup) {
                     injectSlideToAnswerOverlay(view, cfg.hapticsEnabled)
                 }
             }
-
-            // 2. End Call button -> Single crisp Crimson Liquid Glass circle
-            idName in INCALL_END_IDS -> {
-                val drawable = (view.background as? LiquidGlassAccentDrawable)
-                    ?: LiquidGlassAccentDrawable(view.resources, isRed = true).also { view.background = it }
-                view.foreground = null
-                attachSpringPress(view, 0.90f, cfg.hapticsEnabled) { drawable.pressProgress = it }
-            }
-
-            // 3. Active Call Buttons (FIX: target ONLY inner icon view so there is ZERO double-ring ghosting!)
-            cls == CLASS_INCALL_BUTTON || superCls == CLASS_ABSTRACT_INCALL_BUTTON -> {
-                // Keep outer container completely transparent!
-                view.setBackgroundColor(Color.TRANSPARENT)
-                view.foreground = null
-
-                val iconTarget = findInnerIconCircle(view)
-                if (iconTarget != null) {
-                    val drawable = (iconTarget.background as? LiquidGlassKeyDrawable)
-                        ?: LiquidGlassKeyDrawable(
-                            iconTarget.resources,
-                            forceCircle = true,
-                            forceDarkGlass = true,
-                            frostLevel = cfg.frostLevel
-                        ).also { iconTarget.background = it }
-                    drawable.isToggledActive = view.isSelected || view.isActivated || iconTarget.isSelected
-                    iconTarget.foreground = null
-                    attachSpringPress(view, 0.91f, cfg.hapticsEnabled) { drawable.pressProgress = it }
-                }
-            }
-
-            idName == "btn_speaker_bg" || idName == "audioButton" -> {
-                val drawable = (view.background as? LiquidGlassKeyDrawable)
-                    ?: LiquidGlassKeyDrawable(view.resources, forceCircle = true, forceDarkGlass = true, frostLevel = cfg.frostLevel).also {
-                        view.background = it
-                    }
-                drawable.isToggledActive = view.isSelected || view.isActivated
-                attachSpringPress(view, 0.91f, cfg.hapticsEnabled) { drawable.pressProgress = it }
-            }
-
-            // 4. Caller Name Typography in Call Screen
             view is TextView && idName != null && (idName.contains("name") || idName == "call_card_state_info") -> {
                 applyCustomFont(view, cfg)
             }
-
-            // 5. In-Call DTMF Keypad digits
-            idName in DIALPAD_KEY_IDS -> {
-                val drawable = (view.background as? LiquidGlassKeyDrawable)
-                    ?: LiquidGlassKeyDrawable(view.resources, forceCircle = true, forceDarkGlass = true, frostLevel = cfg.frostLevel).also {
-                        view.background = it
-                    }
-                attachSpringPress(view, 0.90f, cfg.hapticsEnabled) { drawable.pressProgress = it }
-            }
         }
-    }
-
-    /**
-     * Finds the actual circular icon child inside a CallButton ViewGroup (never the TextView label!).
-     */
-    private fun findInnerIconCircle(view: View): View? {
-        if (view !is ViewGroup) return view
-        for (i in 0 until view.childCount) {
-            val child = view.getChildAt(i)
-            if (child is ImageView) return child
-            if (child is ViewGroup) {
-                val nested = findInnerIconCircle(child)
-                if (nested is ImageView) return nested
-            }
-        }
-        return null
     }
 
     private fun injectSlideToAnswerOverlay(answerContainer: ViewGroup, hapticsEnabled: Boolean) {
