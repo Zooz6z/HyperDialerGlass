@@ -59,13 +59,10 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
-import com.kyant.backdrop.backdrops.layerBackdrop
-import com.kyant.backdrop.backdrops.rememberLayerBackdrop
-import com.kyant.backdrop.drawBackdrop
-import com.kyant.backdrop.effects.blur
-import com.kyant.backdrop.effects.lens
-import com.kyant.backdrop.effects.vibrancy
 import dev.chrisbanes.haze.HazeState
+import dev.chrisbanes.haze.HazeStyle
+import dev.chrisbanes.haze.HazeTint
+import dev.chrisbanes.haze.hazeEffect
 import dev.chrisbanes.haze.hazeSource
 import java.io.ByteArrayOutputStream
 
@@ -123,7 +120,6 @@ private fun SettingsScreen(
     encodeUriToB64: (Uri) -> String?
 ) {
     val context = LocalContext.current
-    val backdrop = rememberLayerBackdrop()
     val hazeState = remember { HazeState() }
 
     var frostLevel by remember { mutableIntStateOf(prefs.getInt(GlassPrefsKeys.KEY_FROST_LEVEL, 1)) }
@@ -182,7 +178,6 @@ private fun SettingsScreen(
         Box(
             modifier = Modifier
                 .fillMaxSize()
-                .layerBackdrop(backdrop)
                 .hazeSource(hazeState)
                 .background(bgBrush)
         )
@@ -199,33 +194,23 @@ private fun SettingsScreen(
                 Text("v3.0 — Customize Posters, Fonts, Glass & Haptics", color = sub, fontSize = 13.sp)
             }
 
-            // Glass & Motion Card
             item {
-                GlassSettingsCard(backdrop, isDark) {
+                GlassSettingsCard(hazeState, isDark) {
                     Text("Liquid Glass & Motion", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
 
-                    ChoiceRow(
-                        label = "Frosted Glass",
-                        options = listOf("Subtle", "Balanced", "Strong"),
-                        selected = frostLevel,
-                        fg = fg,
-                        isDark = isDark
-                    ) {
+                    ChoiceRow("Frosted Glass", listOf("Subtle", "Balanced", "Strong"), frostLevel, fg, isDark) {
                         frostLevel = it
                         prefs.edit().putInt(GlassPrefsKeys.KEY_FROST_LEVEL, it).apply()
                     }
-
                     ToggleRow("Slide to Answer", slideAnswer, fg) {
                         slideAnswer = it
                         prefs.edit().putBoolean(GlassPrefsKeys.KEY_SLIDE_ANSWER, it).apply()
                     }
-
                     ToggleRow("Haptic Vibration", haptics, fg) {
                         haptics = it
                         prefs.edit().putBoolean(GlassPrefsKeys.KEY_HAPTICS, it).apply()
                     }
-
                     ToggleRow("Poster Frosted Blur", posterBlur, fg) {
                         posterBlur = it
                         prefs.edit().putBoolean(GlassPrefsKeys.KEY_POSTER_BLUR, it).apply()
@@ -233,41 +218,25 @@ private fun SettingsScreen(
                 }
             }
 
-            // Font Style & Size Card
             item {
-                GlassSettingsCard(backdrop, isDark) {
+                GlassSettingsCard(hazeState, isDark) {
                     Text("Contacts & Caller Name Font", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Spacer(Modifier.height(10.dp))
 
-                    ChoiceRow(
-                        label = "Font Style",
-                        options = listOf("Default", "iOS Bold", "Serif", "Mono"),
-                        selected = fontStyle,
-                        fg = fg,
-                        isDark = isDark
-                    ) {
+                    ChoiceRow("Font Style", listOf("Default", "iOS Bold", "Serif", "Mono"), fontStyle, fg, isDark) {
                         fontStyle = it
                         prefs.edit().putInt(GlassPrefsKeys.KEY_FONT_STYLE, it).apply()
                     }
-
                     Spacer(Modifier.height(8.dp))
-
-                    ChoiceRow(
-                        label = "Font Size",
-                        options = listOf("Small", "Medium", "Large"),
-                        selected = fontScale,
-                        fg = fg,
-                        isDark = isDark
-                    ) {
+                    ChoiceRow("Font Size", listOf("Small", "Medium", "Large"), fontScale, fg, isDark) {
                         fontScale = it
                         prefs.edit().putInt(GlassPrefsKeys.KEY_FONT_SCALE, it).apply()
                     }
                 }
             }
 
-            // Global Call Poster Card
             item {
-                GlassSettingsCard(backdrop, isDark) {
+                GlassSettingsCard(hazeState, isDark) {
                     Text("Global Call Poster (All Callers)", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text("Applies a single custom photo background to every call.", color = sub, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
@@ -303,9 +272,8 @@ private fun SettingsScreen(
                 }
             }
 
-            // Per-Contact Call Poster Card
             item {
-                GlassSettingsCard(backdrop, isDark) {
+                GlassSettingsCard(hazeState, isDark) {
                     Text("Per-Contact Call Poster", color = fg, fontSize = 16.sp, fontWeight = FontWeight.Bold)
                     Text("Type a contact name or phone number, then pick their own photo.", color = sub, fontSize = 12.sp)
                     Spacer(Modifier.height(10.dp))
@@ -313,7 +281,7 @@ private fun SettingsScreen(
                     OutlinedTextField(
                         value = contactKeyInput,
                         onValueChange = { contactKeyInput = it },
-                        label = { Text("Contact name or number (e.g. Abdo or 010...)") },
+                        label = { Text("Contact name or number") },
                         singleLine = true,
                         modifier = Modifier.fillMaxWidth()
                     )
@@ -336,7 +304,7 @@ private fun SettingsScreen(
             }
 
             items(savedContactKeys) { key ->
-                GlassSettingsCard(backdrop, isDark) {
+                GlassSettingsCard(hazeState, isDark) {
                     Row(
                         modifier = Modifier.fillMaxWidth(),
                         horizontalArrangement = Arrangement.SpaceBetween,
@@ -369,28 +337,27 @@ private fun SettingsScreen(
 
 @Composable
 private fun GlassSettingsCard(
-    backdrop: com.kyant.backdrop.Backdrop,
+    hazeState: HazeState,
     isDark: Boolean,
     content: @Composable () -> Unit
 ) {
     val shape = RoundedCornerShape(24.dp)
-    val tint = if (isDark) Color.White.copy(alpha = 0.10f) else Color.White.copy(alpha = 0.72f)
+    val tint = if (isDark) Color(0xFF1A202E).copy(alpha = 0.62f) else Color.White.copy(alpha = 0.76f)
     val rim = Brush.linearGradient(
-        if (isDark) listOf(Color.White.copy(alpha = 0.35f), Color.White.copy(alpha = 0.08f))
-        else listOf(Color.White, Color(0xFFCBD5E1).copy(alpha = 0.5f))
+        if (isDark) listOf(Color.White.copy(alpha = 0.38f), Color.White.copy(alpha = 0.08f))
+        else listOf(Color.White, Color(0xFFCBD5E1).copy(alpha = 0.55f))
     )
     Column(
         modifier = Modifier
             .fillMaxWidth()
-            .drawBackdrop(
-                backdrop = backdrop,
-                shape = { shape },
-                effects = {
-                    vibrancy()
-                    blur(16.dp.toPx())
-                    lens(12.dp.toPx(), 24.dp.toPx())
-                },
-                onDrawSurface = { drawRect(tint) }
+            .clip(shape)
+            .hazeEffect(
+                state = hazeState,
+                style = HazeStyle(
+                    backgroundColor = tint,
+                    tints = listOf(HazeTint(tint)),
+                    blurRadius = 22.dp
+                )
             )
             .border(1.dp, rim, shape)
             .padding(16.dp)
