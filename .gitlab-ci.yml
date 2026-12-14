@@ -8,7 +8,7 @@ build_apk:
   script:
     - gradle assembleRelease --no-daemon
   artifacts:
-    name: "HyperDialerGlass-APK"
+    name: "HyperDialerGlass-APK-v1.1"
     paths:
       - app/build/outputs/apk/release/*.apk
     expire_in: 30 days

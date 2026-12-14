@@ -1,5 +1,5 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name">HyperDialer Liquid Glass</string>
-    <string name="xposed_description">Transforms HyperOS 4 Xiaomi Dialer keypad into iOS 26/27 Liquid Glass UI. Scoped strictly to com.android.contacts (bootloop-safe).</string>
+    <string name="xposed_description">iOS 26/27 Liquid Glass keypad for HyperOS 4 Xiaomi Dialer (v1.1). Scoped strictly to com.android.contacts.</string>
 </resources>
