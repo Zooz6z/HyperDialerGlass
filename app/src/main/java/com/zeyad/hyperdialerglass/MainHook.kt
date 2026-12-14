@@ -3,35 +3,47 @@ package com.zeyad.hyperdialerglass
 import android.animation.ValueAnimator
 import android.annotation.SuppressLint
 import android.app.Activity
+import android.content.Context
 import android.graphics.Color
 import android.graphics.drawable.Drawable
+import android.os.Build
+import android.telecom.TelecomManager
+import android.view.Gravity
 import android.view.MotionEvent
 import android.view.View
 import android.view.ViewGroup
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.OvershootInterpolator
+import android.widget.FrameLayout
 import de.robv.android.xposed.IXposedHookLoadPackage
 import de.robv.android.xposed.XC_MethodHook
 import de.robv.android.xposed.XposedBridge
 import de.robv.android.xposed.XposedHelpers
 import de.robv.android.xposed.callbacks.XC_LoadPackage
+import java.lang.ref.WeakReference
 
 /**
- * HyperDialer Liquid Glass v1.1 — Bootloop-Safe LSPosed Module for HyperOS 4.
+ * HyperDialer Liquid Glass v2.0 — Bootloop-Safe LSPosed Module for HyperOS 4.
  *
- * v1.1 Fix:
- * Hooks base android.view.View.onAttachedToWindow and android.app.Activity.onResume
- * instead of subclass-declared methods (preventing NoSuchMethodError on inherited methods).
+ * Scoped strictly to:
+ * 1. com.android.contacts  (MIUIContactsTGlobal v18.30.xx — Circular iOS 26/27 Liquid Glass Keypad)
+ * 2. com.android.incallui  (HyperOS 4 InCallUI v40.01.xx — Slide to Answer + Liquid Glass Active Call)
  */
 class MainHook : IXposedHookLoadPackage {
 
     companion object {
         private const val TAG = "[HyperDialerGlass]"
-        private const val TARGET_PKG = "com.android.contacts"
-        private const val CLASS_DIALPAD_BUTTON = "com.android.contacts.dialpad.DialpadImageButton"
+        private const val PKG_CONTACTS = "com.android.contacts"
+        private const val PKG_INCALLUI = "com.android.incallui"
 
-        private const val TAG_GLASS_APPLIED = 0x5A474C53 // 'ZGLS'
-        private const val TAG_GLASS_ANIM = 0x5A474C41    // 'ZGLA'
+        private const val CLASS_DIALPAD_BUTTON = "com.android.contacts.dialpad.DialpadImageButton"
+        private const val CLASS_INCALL_BUTTON = "com.android.incallui.callbutton.CallButton"
+        private const val CLASS_ABSTRACT_INCALL_BUTTON = "com.android.incallui.view.AbstractInCallButton"
+        private const val CLASS_ANSWER_PRESENTER = "com.android.incallui.AnswerPresenter"
+
+        private const val TAG_GLASS_APPLIED = 0x5A474C53
+        private const val TAG_GLASS_ANIM = 0x5A474C41
+        private const val TAG_SLIDER_VIEW = 0x5A474C52
 
         private val DIALPAD_KEY_IDS = setOf(
             "one", "two", "three",
@@ -50,19 +62,41 @@ class MainHook : IXposedHookLoadPackage {
             "menu_dialpad",
             "close_dialpad"
         )
+
+        private val INCALL_END_IDS = setOf(
+            "call_hangup",
+            "call_oval_hyper_end_call_view",
+            "call_oval_hyper_reject_call_view"
+        )
+
+        private val INCALL_ANSWER_CONTAINERS = setOf(
+            "answer_layout",
+            "answer_panel",
+            "answer_oper_layout",
+            "answer_button_container"
+        )
+
+        private var latestAnswerPresenter: WeakReference<Any>? = null
     }
 
     override fun handleLoadPackage(lpparam: XC_LoadPackage.LoadPackageParam) {
-        if (lpparam.packageName != TARGET_PKG) return
-
-        XposedBridge.log("$TAG v1.1 loaded in ${lpparam.packageName}")
-
-        hookViewAttach()
-        hookViewSetBackground()
-        hookActivityResume()
+        when (lpparam.packageName) {
+            PKG_CONTACTS -> {
+                XposedBridge.log("$TAG v2.0 loaded in $PKG_CONTACTS")
+                hookContactsDialer()
+            }
+            PKG_INCALLUI -> {
+                XposedBridge.log("$TAG v2.0 loaded in $PKG_INCALLUI")
+                hookInCallUi(lpparam.classLoader)
+            }
+            else -> return
+        }
     }
 
-    private fun hookViewAttach() {
+    // =========================================================================
+    // PART 1: com.android.contacts (HyperOS 4 Dialpad — Circular Liquid Glass)
+    // =========================================================================
+    private fun hookContactsDialer() {
         runCatching {
             XposedHelpers.findAndHookMethod(
                 View::class.java,
@@ -71,17 +105,13 @@ class MainHook : IXposedHookLoadPackage {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         runCatching {
                             val view = param.thisObject as? View ?: return
-                            maybeStyleSingleView(view)
+                            styleContactsView(view)
                         }
                     }
                 }
             )
-        }.onFailure {
-            XposedBridge.log("$TAG hookViewAttach error: ${it.message}")
         }
-    }
 
-    private fun hookViewSetBackground() {
         runCatching {
             XposedHelpers.findAndHookMethod(
                 View::class.java,
@@ -91,7 +121,6 @@ class MainHook : IXposedHookLoadPackage {
                     override fun beforeHookedMethod(param: MethodHookParam) {
                         val view = param.thisObject as? View ?: return
                         val incoming = param.args[0]
-
                         val cls = view.javaClass.name
                         val idName = resolveIdName(view)
 
@@ -99,7 +128,7 @@ class MainHook : IXposedHookLoadPackage {
                             cls == CLASS_DIALPAD_BUTTON || idName in DIALPAD_KEY_IDS -> {
                                 if (incoming !is LiquidGlassKeyDrawable) {
                                     param.args[0] = (view.background as? LiquidGlassKeyDrawable)
-                                        ?: LiquidGlassKeyDrawable(view.resources)
+                                        ?: LiquidGlassKeyDrawable(view.resources, forceCircle = true)
                                 }
                             }
                             idName == "dialer_background_view" -> {
@@ -109,21 +138,17 @@ class MainHook : IXposedHookLoadPackage {
                                 }
                             }
                             idName in CALL_BUTTON_IDS -> {
-                                if (incoming !is LiquidGlassCallDrawable) {
-                                    param.args[0] = (view.background as? LiquidGlassCallDrawable)
-                                        ?: LiquidGlassCallDrawable(view.resources)
+                                if (incoming !is LiquidGlassAccentDrawable) {
+                                    param.args[0] = (view.background as? LiquidGlassAccentDrawable)
+                                        ?: LiquidGlassAccentDrawable(view.resources, isRed = false)
                                 }
                             }
                         }
                     }
                 }
             )
-        }.onFailure {
-            XposedBridge.log("$TAG hookViewSetBackground error: ${it.message}")
         }
-    }
 
-    private fun hookActivityResume() {
         runCatching {
             XposedHelpers.findAndHookMethod(
                 Activity::class.java,
@@ -131,44 +156,44 @@ class MainHook : IXposedHookLoadPackage {
                 object : XC_MethodHook() {
                     override fun afterHookedMethod(param: MethodHookParam) {
                         runCatching {
-                            val activity = param.thisObject as? Activity ?: return
-                            val decor = activity.window?.decorView ?: return
-                            decor.post { styleTree(decor) }
-                            decor.postDelayed({ styleTree(decor) }, 350L)
+                            val decor = (param.thisObject as? Activity)?.window?.decorView ?: return
+                            decor.post { walkTree(decor) { styleContactsView(it) } }
+                            decor.postDelayed({ walkTree(decor) { styleContactsView(it) } }, 320L)
                         }
                     }
                 }
             )
-        }.onFailure {
-            XposedBridge.log("$TAG hookActivityResume error: ${it.message}")
         }
     }
 
-    private fun styleTree(view: View) {
-        maybeStyleSingleView(view)
-        if (view is ViewGroup) {
-            for (i in 0 until view.childCount) {
-                styleTree(view.getChildAt(i))
-            }
-        }
-    }
-
-    private fun maybeStyleSingleView(view: View) {
+    private fun styleContactsView(view: View) {
         val cls = view.javaClass.name
         val idName = resolveIdName(view)
 
         when {
             cls == CLASS_DIALPAD_BUTTON || idName in DIALPAD_KEY_IDS -> {
-                applyGlassToKey(view)
+                val drawable = (view.background as? LiquidGlassKeyDrawable)
+                    ?: LiquidGlassKeyDrawable(view.resources, forceCircle = true).also { view.background = it }
+                view.foreground = null
+                view.outlineProvider = null
+                attachSpringPress(view, 0.89f) { drawable.pressProgress = it }
             }
             idName == "dialer_background_view" -> {
-                applyGlassToBackgroundCard(view)
+                if (view.background !is LiquidGlassPanelDrawable) {
+                    view.background = LiquidGlassPanelDrawable(view.resources)
+                }
+                view.foreground = null
             }
             idName in CALL_BUTTON_IDS -> {
-                applyGlassToCallButton(view)
+                val drawable = (view.background as? LiquidGlassAccentDrawable)
+                    ?: LiquidGlassAccentDrawable(view.resources, isRed = false).also { view.background = it }
+                view.foreground = null
+                attachSpringPress(view, 0.93f) { drawable.pressProgress = it }
             }
             idName in COMPACT_GLASS_IDS -> {
-                applyCompactGlassButton(view)
+                val drawable = (view.background as? LiquidGlassKeyDrawable)
+                    ?: LiquidGlassKeyDrawable(view.resources, forceCircle = true).also { view.background = it }
+                attachSpringPress(view, 0.91f) { drawable.pressProgress = it }
             }
             idName == "dialpad_keys_container" || idName == "dialpad_container" || idName == "double_call_container" -> {
                 view.setBackgroundColor(Color.TRANSPARENT)
@@ -180,68 +205,236 @@ class MainHook : IXposedHookLoadPackage {
         }
     }
 
-    private fun applyGlassToKey(view: View) {
-        val drawable = (view.background as? LiquidGlassKeyDrawable)
-            ?: LiquidGlassKeyDrawable(view.resources).also { view.background = it }
-
-        view.foreground = null
-        view.outlineProvider = null
-
-        attachSpringPressFeedback(
-            view = view,
-            pressedScale = 0.90f,
-            onPressProgress = { progress -> drawable.pressProgress = progress }
-        )
-    }
-
-    private fun applyGlassToBackgroundCard(view: View) {
-        if (view.background !is LiquidGlassPanelDrawable) {
-            view.background = LiquidGlassPanelDrawable(view.resources)
+    // =========================================================================
+    // PART 2: com.android.incallui (Slide to Answer + Liquid Glass Call Screen)
+    // =========================================================================
+    private fun hookInCallUi(classLoader: ClassLoader) {
+        // Capture live AnswerPresenter instance whenever HyperOS initializes it
+        runCatching {
+            val presenterClass = XposedHelpers.findClass(CLASS_ANSWER_PRESENTER, classLoader)
+            XposedBridge.hookAllConstructors(
+                presenterClass,
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        latestAnswerPresenter = WeakReference(param.thisObject)
+                    }
+                }
+            )
         }
-        view.foreground = null
+
+        runCatching {
+            XposedHelpers.findAndHookMethod(
+                View::class.java,
+                "onAttachedToWindow",
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        runCatching {
+                            val view = param.thisObject as? View ?: return
+                            styleInCallView(view)
+                        }
+                    }
+                }
+            )
+        }
+
+        runCatching {
+            XposedHelpers.findAndHookMethod(
+                Activity::class.java,
+                "onResume",
+                object : XC_MethodHook() {
+                    override fun afterHookedMethod(param: MethodHookParam) {
+                        runCatching {
+                            val activity = param.thisObject as? Activity ?: return
+                            val decor = activity.window?.decorView ?: return
+                            decor.post { walkTree(decor) { styleInCallView(it) } }
+                            decor.postDelayed({ walkTree(decor) { styleInCallView(it) } }, 400L)
+                        }
+                    }
+                }
+            )
+        }
     }
 
-    private fun applyGlassToCallButton(view: View) {
-        val drawable = (view.background as? LiquidGlassCallDrawable)
-            ?: LiquidGlassCallDrawable(view.resources).also { view.background = it }
+    private fun styleInCallView(view: View) {
+        val cls = view.javaClass.name
+        val superCls = view.javaClass.superclass?.name.orEmpty()
+        val idName = resolveIdName(view)
 
-        view.foreground = null
+        when {
+            // 1. Incoming Call Container -> Inject iOS Liquid Glass Slide to Answer!
+            idName == "answer_layout" || idName == "answer_oper_layout" -> {
+                if (view is ViewGroup) {
+                    injectSlideToAnswerOverlay(view)
+                }
+            }
 
-        attachSpringPressFeedback(
-            view = view,
-            pressedScale = 0.94f,
-            onPressProgress = { progress -> drawable.pressProgress = progress }
-        )
+            // 2. End Call / Hangup button -> Crimson Liquid Glass Circle
+            idName in INCALL_END_IDS -> {
+                val drawable = (view.background as? LiquidGlassAccentDrawable)
+                    ?: LiquidGlassAccentDrawable(view.resources, isRed = true).also { view.background = it }
+                view.foreground = null
+                attachSpringPress(view, 0.90f) { drawable.pressProgress = it }
+            }
+
+            // 3. Active Call Buttons (Speaker, Mute, Hold, Keypad, Record, Add) -> Circular Liquid Glass
+            cls == CLASS_INCALL_BUTTON ||
+                superCls == CLASS_ABSTRACT_INCALL_BUTTON ||
+                idName == "audioButton" ||
+                idName == "btn_speaker" ||
+                idName == "btn_speaker_bg" -> {
+                val drawable = (view.background as? LiquidGlassKeyDrawable)
+                    ?: LiquidGlassKeyDrawable(view.resources, forceCircle = true, forceDarkGlass = true).also {
+                        view.background = it
+                    }
+                drawable.isToggledActive = view.isSelected || view.isActivated
+                view.foreground = null
+                attachSpringPress(view, 0.90f) { drawable.pressProgress = it }
+            }
+
+            // 4. Caller Avatar ring -> Luminous Liquid Glass halo
+            idName == "call_avatar" || idName == "avatar_layer" -> {
+                if (view.background !is LiquidGlassKeyDrawable) {
+                    view.background = LiquidGlassKeyDrawable(view.resources, forceCircle = true, forceDarkGlass = true)
+                }
+            }
+
+            // 5. In-call DTMF Keypad digits -> Circular Liquid Glass
+            idName in DIALPAD_KEY_IDS -> {
+                val drawable = (view.background as? LiquidGlassKeyDrawable)
+                    ?: LiquidGlassKeyDrawable(view.resources, forceCircle = true, forceDarkGlass = true).also {
+                        view.background = it
+                    }
+                attachSpringPress(view, 0.90f) { drawable.pressProgress = it }
+            }
+        }
     }
 
-    private fun applyCompactGlassButton(view: View) {
-        val drawable = (view.background as? LiquidGlassKeyDrawable)
-            ?: LiquidGlassKeyDrawable(view.resources, isCompact = true).also { view.background = it }
+    private fun injectSlideToAnswerOverlay(answerContainer: ViewGroup) {
+        if (answerContainer.getTag(TAG_SLIDER_VIEW) != null) return
 
-        attachSpringPressFeedback(
-            view = view,
-            pressedScale = 0.92f,
-            onPressProgress = { progress -> drawable.pressProgress = progress }
+        // Find stock answer/reject views as fallback click targets
+        val stockAnswer = findViewByIdName(answerContainer, setOf("answer_call", "call_oval_hyper_answer_call_view", "answer"))
+        val stockReject = findViewByIdName(answerContainer, setOf("call_oval_hyper_reject_call_view", "decline", "reject"))
+
+        // Dim/hide the stock swipe buttons cleanly without breaking layout bounds
+        for (i in 0 until answerContainer.childCount) {
+            val child = answerContainer.getChildAt(i)
+            val cid = resolveIdName(child)
+            if (cid in INCALL_ANSWER_CONTAINERS || cid == "answer_call" || cid == "call_oval_hyper_answer_call_view" || cid == "call_oval_hyper_reject_call_view") {
+                child.alpha = 0f
+                child.isClickable = false
+            }
+        }
+
+        val slider = LiquidGlassSlideToAnswerView(
+            context = answerContainer.context,
+            onSlideAnswer = { performSafeAnswer(answerContainer.context, stockAnswer) },
+            onDeclineClick = { performSafeDecline(answerContainer.context, stockReject) }
         )
+
+        val density = answerContainer.resources.displayMetrics.density
+        val lp = FrameLayout.LayoutParams(
+            ViewGroup.LayoutParams.MATCH_PARENT,
+            (156 * density).toInt()
+        ).apply {
+            gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
+            bottomMargin = (22 * density).toInt()
+        }
+
+        runCatching {
+            answerContainer.addView(slider, lp)
+            answerContainer.setTag(TAG_SLIDER_VIEW, slider)
+        }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun performSafeAnswer(context: Context, fallbackAnswerView: View?) {
+        // Path 1: Android TelecomManager.acceptRingingCall() (privileged inside com.android.incallui)
+        val answeredViaTelecom = runCatching {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            if (tm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                @Suppress("DEPRECATION")
+                tm.acceptRingingCall()
+                true
+            } else false
+        }.getOrDefault(false)
+
+        if (answeredViaTelecom) return
+
+        // Path 2: Live HyperOS AnswerPresenter.onAnswer(0, context)
+        val presenter = latestAnswerPresenter?.get()
+        if (presenter != null) {
+            val ok = runCatching {
+                XposedHelpers.callMethod(presenter, "onAnswer", 0, context)
+                true
+            }.getOrDefault(false)
+            if (ok) return
+        }
+
+        // Path 3: Stock answer view click fallback
+        runCatching { fallbackAnswerView?.performClick() }
+    }
+
+    @SuppressLint("MissingPermission")
+    private fun performSafeDecline(context: Context, fallbackRejectView: View?) {
+        val declinedViaTelecom = runCatching {
+            val tm = context.getSystemService(Context.TELECOM_SERVICE) as? TelecomManager
+            if (tm != null && Build.VERSION.SDK_INT >= Build.VERSION_CODES.P) {
+                @Suppress("DEPRECATION")
+                tm.endCall()
+            } else false
+        }.getOrDefault(false)
+
+        if (declinedViaTelecom) return
+
+        val presenter = latestAnswerPresenter?.get()
+        if (presenter != null) {
+            val ok = runCatching {
+                XposedHelpers.callMethod(presenter, "onDecline", context)
+                true
+            }.getOrDefault(false)
+            if (ok) return
+        }
+
+        runCatching { fallbackRejectView?.performClick() }
+    }
+
+    // =========================================================================
+    // Shared Helpers
+    // =========================================================================
+    private fun walkTree(view: View, action: (View) -> Unit) {
+        action(view)
+        if (view is ViewGroup) {
+            for (i in 0 until view.childCount) {
+                walkTree(view.getChildAt(i), action)
+            }
+        }
+    }
+
+    private fun findViewByIdName(root: View, names: Set<String>): View? {
+        if (resolveIdName(root) in names) return root
+        if (root is ViewGroup) {
+            for (i in 0 until root.childCount) {
+                val found = findViewByIdName(root.getChildAt(i), names)
+                if (found != null) return found
+            }
+        }
+        return null
     }
 
     @SuppressLint("ClickableViewAccessibility")
-    private fun attachSpringPressFeedback(
+    private fun attachSpringPress(
         view: View,
         pressedScale: Float,
-        onPressProgress: (Float) -> Unit
+        onProgress: (Float) -> Unit
     ) {
         if (view.getTag(TAG_GLASS_APPLIED) == true) return
         view.setTag(TAG_GLASS_APPLIED, true)
 
         view.setOnTouchListener { v, event ->
             when (event.actionMasked) {
-                MotionEvent.ACTION_DOWN -> {
-                    animatePress(v, pressed = true, pressedScale = pressedScale, onProgress = onPressProgress)
-                }
-                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> {
-                    animatePress(v, pressed = false, pressedScale = pressedScale, onProgress = onPressProgress)
-                }
+                MotionEvent.ACTION_DOWN -> animatePress(v, true, pressedScale, onProgress)
+                MotionEvent.ACTION_UP, MotionEvent.ACTION_CANCEL -> animatePress(v, false, pressedScale, onProgress)
             }
             false
         }
@@ -260,12 +453,12 @@ class MainHook : IXposedHookLoadPackage {
         view.animate()
             .scaleX(targetScale)
             .scaleY(targetScale)
-            .setDuration(if (pressed) 75L else 210L)
+            .setDuration(if (pressed) 70L else 210L)
             .setInterpolator(if (pressed) DecelerateInterpolator() else OvershootInterpolator(1.65f))
             .start()
 
         val glowAnim = ValueAnimator.ofFloat(if (pressed) 0f else 1f, if (pressed) 1f else 0f).apply {
-            duration = if (pressed) 75L else 220L
+            duration = if (pressed) 70L else 220L
             addUpdateListener { anim -> onProgress(anim.animatedValue as Float) }
         }
         view.setTag(TAG_GLASS_ANIM, glowAnim)
