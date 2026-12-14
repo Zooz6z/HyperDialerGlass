@@ -1,0 +1,5 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">HyperDialer Liquid Glass</string>
+    <string name="xposed_description">iPhone-sized Liquid Glass Dialpad, Custom Call Posters (Global &amp; Per-Contact), Font Control, Slide to Answer &amp; Light/Dark Glass for HyperOS 4 (v3.0).</string>
+</resources>
