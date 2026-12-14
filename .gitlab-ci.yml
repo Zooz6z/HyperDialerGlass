@@ -1,0 +1,14 @@
+image: mingc/android-build-box:latest
+
+stages:
+  - build
+
+build_apk:
+  stage: build
+  script:
+    - gradle assembleRelease --no-daemon
+  artifacts:
+    name: "HyperDialerGlass-APK"
+    paths:
+      - app/build/outputs/apk/release/*.apk
+    expire_in: 30 days
